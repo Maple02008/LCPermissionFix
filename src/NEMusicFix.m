@@ -48,7 +48,7 @@
 #import <fcntl.h>
 #import <time.h>
 
-static NSString *const kNEFixVersion = @"1.0.2";
+static NSString *const kNEFixVersion = @"1.0.3";
 
 #pragma mark - 裸启动标记（纯 C，不碰 Objective-C / 不依赖 Foundation 初始化）
 //
@@ -199,12 +199,16 @@ static void NEResolveHookEngine(void) {
 }
 
 static void *NEHookSymbol(const char *name, void *replacement, const char *tag) {
-    if (!gHookAvailable) { NELog(@"[-] no MSHookFunction, skip %s", tag); return NULL; }
-    void *orig = dlsym(RTLD_DEFAULT, name);
-    if (!orig) { NELog(@"[-] symbol %s not found (%s)", name, tag); return NULL; }
+    void *want = dlsym(RTLD_DEFAULT, name);
+    if (!want) { NELog(@"[-] symbol %s not found (%s)", name, tag); return NULL; }
+    if (!gHookAvailable) {
+        // 没有 ellekit / MSHookFunction：只靠 __DATA,__interpose 表接住调用
+        NELog(@"[-] no MSHookFunction, interpose-only for %s", tag);
+        return want;
+    }
     void *old = NULL;
-    gMSHook(orig, replacement, &old);
-    return old;
+    gMSHook(want, replacement, &old);
+    return old ? old : want;
 }
 
 static BOOL NESwizzleClassMethod(Class cls, SEL sel, IMP newImp, IMP *outOld) {
@@ -224,6 +228,15 @@ static BOOL NESwizzleInstanceMethod(Class cls, SEL sel, IMP newImp, IMP *outOld)
 }
 
 #pragma mark - ① 自身 entitlement
+
+#pragma mark - dyld interpose (无 hook 引擎时的兜底通道)
+
+typedef struct {
+    const void *replacement;
+    const void *replacee;
+} NEInterposeTuple;
+
+static int NEInterposeCount(void);
 
 static CFTypeRef (*orig_SecTaskCopyValueForEntitlement)(void *task, CFStringRef key, CFErrorRef *err);
 static CFDictionaryRef (*orig_SecTaskCopyValuesForEntitlements)(void *task, CFArrayRef keys, CFErrorRef *err);
@@ -360,6 +373,12 @@ static CFTypeRef NESynthesizeEntitlement(CFStringRef key) {
     if (v) return (CFTypeRef)CFBridgingRetain(v);
     v = arrays[k];
     if (v) return (CFTypeRef)CFBridgingRetain(v);
+    if ([k hasPrefix:@"com.apple.developer."]) {
+        // Intents / HealthKit / HomeKit 这类框架一看到 nil 就抛 NSException，
+        // 对没显式建模的能力统一回 YES，把「缺键」变成「有键但功能会失败」。
+        if (gNEVerbose) NELog(@"[+] fallback entitlement %@ -> YES", k);
+        return (CFTypeRef)CFBridgingRetain(@YES);
+    }
     return NULL;
 }
 
@@ -737,6 +756,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
                 orig_SecTaskCopyValuesForEntitlements = (CFDictionaryRef (*)(void *, CFArrayRef, CFErrorRef *))
                     NEHookSymbol("SecTaskCopyValuesForEntitlements", (void *)ne_SecTaskCopyValuesForEntitlements, "SecTaskCopyValuesForEntitlements");
                 NELog(@"[.] entitlement shim: %@", orig_SecTaskCopyValueForEntitlement ? @"hooked" : @"miss");
+            NELog(@"[.] interpose table: %d entries", NEInterposeCount());
             }
 
             NELog(@"[>] stage2 app group");
@@ -824,4 +844,30 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
             NELog(@"[x] init aborted at %@: %@", e.name, e.reason);
         }
     }
+}
+
+#pragma mark - interpose 表（dyld 在加载时把其它镜像对这些符号的引用重定向到此处）
+
+typedef struct __SecTask *NESecTaskRef;
+extern CFTypeRef SecTaskCopyValueForEntitlement(NESecTaskRef task, CFStringRef key, CFErrorRef *error);
+extern CFDictionaryRef SecTaskCopyValuesForEntitlements(NESecTaskRef task, CFArrayRef keys, CFErrorRef *error);
+
+__attribute__((used, section("__DATA,__interpose")))
+static const NEInterposeTuple gNEInterposeTable[] = {
+    { (const void *)ne_SecTaskCopyValueForEntitlement,   (const void *)SecTaskCopyValueForEntitlement },
+    { (const void *)ne_SecTaskCopyValuesForEntitlements, (const void *)SecTaskCopyValuesForEntitlements },
+    { (const void *)ne_getenv,  (const void *)getenv },
+    { (const void *)ne_access,  (const void *)access },
+    { (const void *)ne_stat,    (const void *)stat },
+    { (const void *)ne_lstat,   (const void *)lstat },
+    { (const void *)ne_fopen,   (const void *)fopen },
+    { (const void *)ne_exit,    (const void *)exit },
+    { (const void *)ne__exit,   (const void *)_exit },
+    { (const void *)ne_abort,   (const void *)abort },
+    { (const void *)ne_kill,    (const void *)kill },
+    { (const void *)ne_raise,   (const void *)raise },
+};
+
+static int NEInterposeCount(void) {
+    return (int)(sizeof(gNEInterposeTable) / sizeof(gNEInterposeTable[0]));
 }
