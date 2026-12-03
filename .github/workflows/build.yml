@@ -27,6 +27,7 @@ jobs:
             out/LCPermissionProbe.dylib
             out/NEMusicFix.dylib
             out/NESiriFix.dylib
+            out/SiriEntitlementFix.dylib
             out/LCPermissionFix.zip
           if-no-files-found: error
 
@@ -54,5 +55,6 @@ jobs:
             out/LCPermissionProbe.dylib
             out/NEMusicFix.dylib
             out/NESiriFix.dylib
+            out/SiriEntitlementFix.dylib
             out/LCPermissionFix.zip
           if-no-files-found: warn
