@@ -1,0 +1,5 @@
+build/
+out/
+*.dylib
+*.zip
+.DS_Store
