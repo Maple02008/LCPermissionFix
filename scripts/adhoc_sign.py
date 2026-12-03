@@ -143,8 +143,8 @@ def sign(path):
         sig_cmd = next(c for c in info["cmds"] if c[0] == LC_CODE_SIGNATURE)
 
     # 3. finalize the header BEFORE hashing
-    code_limit = align(len(data), 16)
-    n_code = (code_limit + PAGE - 1) // PAGE
+    code_limit = align(len(data), PAGE)   # 实签名里 codeLimit 一定按页对齐，避免最后一页被按整页校验
+    n_code = code_limit // PAGE
     sig_len = predict_length(ident, n_code)
 
     struct.pack_into("<II", data, sig_cmd[1] + 8, code_limit, sig_len)
