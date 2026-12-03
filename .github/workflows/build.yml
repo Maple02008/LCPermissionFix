@@ -24,6 +24,7 @@ jobs:
           name: LCPermissionFix-linux
           path: |
             out/LCPermissionFix.dylib
+            out/LCPermissionProbe.dylib
             out/LCPermissionFix.zip
           if-no-files-found: error
 
@@ -48,5 +49,6 @@ jobs:
           name: LCPermissionFix-darwin
           path: |
             out/LCPermissionFix.dylib
-            LCPermissionFix.zip
+            out/LCPermissionProbe.dylib
+            out/LCPermissionFix.zip
           if-no-files-found: warn
