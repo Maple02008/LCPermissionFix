@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # Builds the injection dylibs (arm64 + arm64e) against the iPhoneOS SDK, then
 # ad-hoc signs them. Run on macOS with Xcode installed.
 #   out/LCPermissionFix.dylib    main shim
@@ -44,11 +44,12 @@ build_target() {
 
 build_target LCPermissionFix.dylib   "$ROOT/src/LCPermissionFix.m" Foundation UIKit Security CoreFoundation
 build_target LCPermissionProbe.dylib "$ROOT/src/LCProbe.m"         Foundation CoreFoundation
+build_target NEMusicFix.dylib        "$ROOT/src/NEMusicFix.m"      Foundation UIKit Security CoreFoundation
 
-for f in LCPermissionFix.dylib LCPermissionProbe.dylib; do
+for f in LCPermissionFix.dylib LCPermissionProbe.dylib NEMusicFix.dylib; do
   file "$OUT/$f"
   lipo -info "$OUT/$f"
   codesign -dv "$OUT/$f" 2>&1 | head -3 || true
 done
-( cd "$OUT" && rm -f LCPermissionFix.zip && zip -9 LCPermissionFix.zip LCPermissionFix.dylib LCPermissionProbe.dylib )
+( cd "$OUT" && rm -f LCPermissionFix.zip && zip -9 LCPermissionFix.zip LCPermissionFix.dylib LCPermissionProbe.dylib NEMusicFix.dylib )
 echo "OK -> $OUT"
