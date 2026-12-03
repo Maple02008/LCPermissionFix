@@ -1,4 +1,4 @@
-name: build
+﻿name: build
 
 on:
   push:
@@ -25,6 +25,7 @@ jobs:
           path: |
             out/LCPermissionFix.dylib
             out/LCPermissionProbe.dylib
+            out/NEMusicFix.dylib
             out/LCPermissionFix.zip
           if-no-files-found: error
 
@@ -50,5 +51,6 @@ jobs:
           path: |
             out/LCPermissionFix.dylib
             out/LCPermissionProbe.dylib
+            out/NEMusicFix.dylib
             out/LCPermissionFix.zip
           if-no-files-found: warn
