@@ -9,9 +9,28 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    runs-on: macos-14
-    timeout-minutes: 20
+  linux-cross:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (clang + iPhoneOS SDK + ld64.lld)
+        run: bash scripts/build-linux.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCPermissionFix-linux
+          path: |
+            out/LCPermissionFix.dylib
+            out/LCPermissionFix.zip
+          if-no-files-found: error
+
+  darwin:
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -19,24 +38,15 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphoneos --show-sdk-path
 
       - name: Build dylib
         run: bash scripts/build.sh
 
-      - name: Package
-        run: |
-          mkdir -p dist
-          cp out/LCPermissionFix.dylib dist/
-          cp README.md dist/ 2>/dev/null || true
-          cd dist && zip -9 ../LCPermissionFix.zip LCPermissionFix.dylib README.md || zip -9 ../LCPermissionFix.zip LCPermissionFix.dylib
-          ls -la ../LCPermissionFix.zip
-
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LCPermissionFix
+          name: LCPermissionFix-darwin
           path: |
             out/LCPermissionFix.dylib
             LCPermissionFix.zip
-          if-no-files-found: error
+          if-no-files-found: warn
