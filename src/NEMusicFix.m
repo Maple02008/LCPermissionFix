@@ -45,8 +45,61 @@
 #import <string.h>
 #import <errno.h>
 #import <signal.h>
+#import <fcntl.h>
+#import <time.h>
 
-static NSString *const kNEFixVersion = @"1.0.0";
+static NSString *const kNEFixVersion = @"1.0.2";
+
+#pragma mark - 裸启动标记（纯 C，不碰 Objective-C / 不依赖 Foundation 初始化）
+//
+// 目的：dyld 加载成功 / 构造函数被调用 / 走到哪一步，都要留下痕迹。
+// 如果连 nefix-boot.log 都没有，就说明 dylib 根本没加载（签名被拒 / 注入没生效），
+// 与库内部代码无关。写到 5 个候选位置，任何一个能读到就够。
+
+static void NERawWriteAll(const char *msg) {
+    const char *lc  = getenv("LC_HOME_PATH");
+    const char *home = getenv("HOME");
+    char paths[5][PATH_MAX];
+    int n = 0;
+    if (lc && *lc)   snprintf(paths[n++], PATH_MAX, "%s/Documents/nefix-boot.log", lc);
+    if (home && *home) {
+        snprintf(paths[n++], PATH_MAX, "%s/Documents/nefix-boot.log", home);
+        snprintf(paths[n++], PATH_MAX, "%s/tmp/nefix-boot.log", home);
+        snprintf(paths[n++], PATH_MAX, "%s/Library/Caches/nefix-boot.log", home);
+    }
+    snprintf(paths[n++], PATH_MAX, "/tmp/nefix-boot.log");
+
+    size_t len = strlen(msg);
+    for (int i = 0; i < n; i++) {
+        int fd = open(paths[i], O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd < 0) continue;
+        ssize_t w = write(fd, msg, len);
+        (void)w;
+        close(fd);
+    }
+}
+
+__attribute__((constructor(101)))
+static void NERawBootMark(void) {
+    char buf[PATH_MAX * 3];
+    char exe[PATH_MAX];
+    uint32_t sz = (uint32_t)sizeof(exe);
+    if (_NSGetExecutablePath(exe, &sz) != 0) snprintf(exe, sizeof(exe), "?");
+
+    Dl_info di;
+    const char *self = "?";
+    if (dladdr((void *)&NERawBootMark, &di) && di.dli_fname) self = di.dli_fname;
+
+    const char *lch  = getenv("LC_HOME_PATH")  ? getenv("LC_HOME_PATH")  : "(unset)";
+    const char *home = getenv("HOME")          ? getenv("HOME")          : "(unset)";
+    const char *ins  = getenv("DYLD_INSERT_LIBRARIES") ? getenv("DYLD_INSERT_LIBRARIES") : "(unset)";
+
+    snprintf(buf, sizeof(buf),
+             "=== RAW BOOT pid=%d self=%s exe=%s home=%s LC_HOME_PATH=%s DYLD_INSERT=%s images=%u t=%ld ===\n",
+             (int)getpid(), self, exe, home, lch, ins, _dyld_image_count(), (long)time(NULL));
+    NERawWriteAll(buf);
+    NSLog(@"[NEMusicFix] %s", buf);
+}
 
 #pragma mark - 路径 / 日志
 
@@ -101,8 +154,13 @@ static void NELog(NSString *fmt, ...) {
         df.dateFormat = @"HH:mm:ss.SSS";
     });
     NSString *line = [NSString stringWithFormat:@"[%@] %@\n", [df stringFromDate:[NSDate date]], msg];
+    // 双写：nefix.log（人看）+ NSLog（LiveContainer 的控制台/系统日志里也能看到）
+    NSLog(@"[NEMusicFix] %@", msg);
     NSString *path = [NELogDir() stringByAppendingPathComponent:@"nefix.log"];
     NEAppendFile(path, line);
+    // 备用落点：Documents/nefix.log（万一 NEFix 子目录建不出来）
+    NSString *alt = [NEHomePath() stringByAppendingPathComponent:@"Documents/nefix.log"];
+    NEAppendFile(alt, line);
 }
 
 #pragma mark - 配置
@@ -550,16 +608,18 @@ static BOOL ne_fm_fileExistsIsDir(id self, SEL _cmd, NSString *path, BOOL *isDir
 
 // 隐藏我们自己和 LC 的 image 名，避免 NEHook / APSecuritySDK 枚举 _dyld_get_image_name 抓到注入痕迹
 static const char *(*orig_dyld_get_image_name)(uint32_t);
-static char gNETmpName[PATH_MAX];
 static const char *ne_dyld_get_image_name(uint32_t idx) {
     const char *name = orig_dyld_get_image_name ? orig_dyld_get_image_name(idx) : NULL;
-    if (!name || !NEFlag(@"NEHideInjection")) return name;
+    if (!name) return name;
+    static int hiding = -1;
+    if (hiding < 0) hiding = NEFlag(@"NEHideInjection") ? 1 : 0;
+    if (!hiding) return name;
     if (strstr(name, "TweakLoader") || strstr(name, "Tweaks") ||
         strstr(name, "NEMusicFix") || strstr(name, "LCPermission") ||
         strstr(name, "frida") || strstr(name, "Substrate") ||
         strstr(name, "LiveContainer")) {
-        snprintf(gNETmpName, sizeof(gNETmpName), "/usr/lib/libSystem.B.dylib");
-        return gNETmpName;
+        // 返回编译期常量，绝不留共享可变缓冲区（这条路径会被 dyld / 第三方反复调用）
+        return "/usr/lib/libSystem.B.dylib";
     }
     return name;
 }
@@ -669,6 +729,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
             NEResolveHookEngine();
             NELog(@"[.] hook engine: %s", gHookAvailable ? "ok" : "none");
 
+            NELog(@"[>] stage1 entitlement");
             // ① entitlement
             if (NEFlag(@"NEEnableEntitlementShim")) {
                 orig_SecTaskCopyValueForEntitlement = (CFTypeRef (*)(void *, CFStringRef, CFErrorRef *))
@@ -678,6 +739,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
                 NELog(@"[.] entitlement shim: %@", orig_SecTaskCopyValueForEntitlement ? @"hooked" : @"miss");
             }
 
+            NELog(@"[>] stage2 app group");
             // ② app group
             if (NEFlag(@"NEEnableAppGroupShim")) {
                 IMP old = NULL;
@@ -691,6 +753,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
                 }
             }
 
+            NELog(@"[>] stage3 keychain");
             // ③ keychain
             if (NEFlag(@"NEEnableKeychainShim")) {
                 NEPrepareKeychainGroup();
@@ -705,6 +768,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
                 NELog(@"[.] keychain shim: %@", orig_SecItemAdd ? @"hooked" : @"miss");
             }
 
+            NELog(@"[>] stage4 hide injection");
             // ④ 痕迹遮蔽
             if (NEFlag(@"NEHideInjection")) {
                 unsetenv("DYLD_INSERT_LIBRARIES");
@@ -715,6 +779,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
                 NELog(@"[.] injection hiding: %@", orig_getenv ? @"hooked" : @"miss");
             }
 
+            NELog(@"[>] stage5 jailbreak filter");
             // ⑤ 越狱路径过滤
             if (NEFlag(@"NEJailbreakFilter")) {
                 orig_access = (int (*)(const char *, int))NEHookSymbol("access", (void *)ne_access, "access");
@@ -734,6 +799,7 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
                 NELog(@"[.] jailbreak filter: %d paths", (int)NEJailbreakPaths().count);
             }
 
+            NELog(@"[>] stage6 exit guard");
             // ⑥ exit/abort 兜底
             if (NEFlag(@"NEGuardExit")) {
                 orig_exit = (void (*)(int))NEHookSymbol("exit", (void *)ne_exit, "exit");
@@ -748,6 +814,12 @@ __attribute__((constructor)) static void NEMusicFixInit(void) {
 
             NELog(@"=== NEMusicFix ready (hook=%s, kc=%@) ===",
                   gHookAvailable ? "ellekit" : "none", gNEKCGroup ?: @"none");
+
+            {
+                NSString *okPath = [NELogDir() stringByAppendingPathComponent:@"OK"];
+                NSString *okBody = [NSString stringWithFormat:@"ready %@ pid=%d\n", kNEFixVersion, (int)getpid()];
+                [okBody writeToFile:okPath atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+            }
         } @catch (NSException *e) {
             NELog(@"[x] init aborted at %@: %@", e.name, e.reason);
         }
