@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build dylib
+        run: bash scripts/build.sh
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp out/LCPermissionFix.dylib dist/
+          cp README.md dist/ 2>/dev/null || true
+          cd dist && zip -9 ../LCPermissionFix.zip LCPermissionFix.dylib README.md || zip -9 ../LCPermissionFix.zip LCPermissionFix.dylib
+          ls -la ../LCPermissionFix.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCPermissionFix
+          path: |
+            out/LCPermissionFix.dylib
+            LCPermissionFix.zip
+          if-no-files-found: error
