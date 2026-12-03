@@ -1,4 +1,4 @@
-﻿// LCPermissionFix.m
+// LCPermissionFix.m
 // LiveContainer guest-app permission / entitlement shim.
 //
 // Injected into the process that hosts a guest IPA (LiveContainer.app or,
@@ -42,7 +42,7 @@
 
 #pragma mark - version / logging
 
-static NSString *const kLCShimVersion = @"1.0.3";
+static NSString *const kLCShimVersion = @"1.0.4";
 static NSString *const kLCShimLogDir  = @"LCShim";
 
 static BOOL LCVerboseEnabled = NO;
@@ -605,8 +605,18 @@ static void LCExceptionHandler(NSException *e) {
 
 __attribute__((constructor))
 static void LCPermissionFixInit(void) {
-    @autoreleasepool {
+  @autoreleasepool {
+    @try {
         LCVerboseEnabled = LCOpt(@"LCVerbose", NO);
+
+        // 紧急停用开关：Documents/LCShim.disable 存在时只记一行、什么都不 hook。
+        // 用来二分"闪退是不是本库引起的"：加上这个文件仍然闪退 → 与本库无关。
+        NSString *killSwitch = [LCHomePath() stringByAppendingPathComponent:@"Documents/LCShim.disable"];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:killSwitch]) {
+            LCLog(@"=== LCPermissionFix %@ disabled by LCShim.disable ===", kLCShimVersion);
+            return;
+        }
+
         LCLog(@"=== LCPermissionFix %@ boot (guest=%@, host=%@) ===",
               kLCShimVersion, LCGuestBundleId(), [[NSBundle mainBundle] bundleIdentifier]);
 
@@ -630,6 +640,7 @@ static void LCPermissionFixInit(void) {
         orig_SecItemDelete = (OSStatus (*)(CFDictionaryRef))dlsym(RTLD_DEFAULT, "SecItemDelete");
 
         // --- C level hooks
+        LCLog(@"[.] stage: C hooks (MSHookFunction=%s)", LCMSHookFunction() ? "present" : "absent");
         if (LCOpt(@"LCEnableEntitlementShim", YES) && orig_SecTaskCopyValueForEntitlement) {
             LCHookSymbol("SecTaskCopyValueForEntitlement",
                          (void *)lc_SecTaskCopyValueForEntitlement,
@@ -653,6 +664,7 @@ static void LCPermissionFixInit(void) {
         }
 
         // --- ObjC level swizzles
+        LCLog(@"[.] stage: ObjC swizzles");
         if (LCOpt(@"LCEnableUsageDescriptionShim", YES)) {
             LCSwizzleInstance([NSBundle class], @selector(objectForInfoDictionaryKey:),
                               (IMP)lc_NSBundle_objForInfoDictionaryKey,
@@ -678,6 +690,7 @@ static void LCPermissionFixInit(void) {
                               "NSFileManager -URLForUbiquityContainerIdentifier:");
         }
         if (LCOpt(@"LCEnableFrameworkGuards", YES)) {
+            LCLog(@"[.] stage: framework guards");
             Class ck = NSClassFromString(@"CKContainer");
             IMP imp = LCClassMethodIMP(ck, @selector(containerWithIdentifier:));
             if (imp) {
@@ -731,5 +744,8 @@ static void LCPermissionFixInit(void) {
               LCMSHookFunction() ? "ellekit" : "none",
               (unsigned long)[LCOwnEntitlement(@"keychain-access-groups") count],
               LCFirstKeychainGroup());
+    } @catch (NSException *e) {
+        LCLog(@"[x] init aborted at %@: %@", e.name, e.reason);
     }
+  }
 }
