@@ -86,6 +86,10 @@ build_target() {
   else
     cp "$BUILD/${name}.arm64" "$OUT/${name}"
   fi
+  # dyld 拒绝加载没有 LC_CODE_SIGNATURE 的 dylib（进程会被直接 SIGKILL，表现为点开就闪退）
+  echo "==> ad-hoc signing ${name}"
+  python3 "$ROOT/scripts/adhoc_sign.py" "$OUT/${name}" || echo "!! ad-hoc signing of ${name} failed"
+  python3 "$ROOT/scripts/adhoc_sign.py" --verify "$OUT/${name}" || true
 }
 
 build_target LCPermissionFix.dylib   "$ROOT/src/LCPermissionFix.m" Foundation UIKit Security CoreFoundation
