@@ -1,11 +1,9 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # Cross-compiles the injection dylibs on Linux (no macOS runner required).
 #   clang (Linux) + iPhoneOS SDK + ld64.lld  ->  arm64 / arm64e Mach-O dylib
 #
 # Targets:
-#   LCPermissionFix.dylib   主库（entitlement / usage-string / 容器 / keychain / framework guard）
-#   LCPermissionProbe.dylib 探针库（只写日志，不做任何 hook）
-set -euo pipefail
+#   LCPermissionFix.dylib   涓诲簱锛坋ntitlement / usage-string / 瀹瑰櫒 / keychain / framework guard锛?#   LCPermissionProbe.dylib 鎺㈤拡搴擄紙鍙啓鏃ュ織锛屼笉鍋氫换浣?hook锛?set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/out"; BUILD="$ROOT/build"
@@ -86,20 +84,20 @@ build_target() {
   else
     cp "$BUILD/${name}.arm64" "$OUT/${name}"
   fi
-  # dyld 拒绝加载没有 LC_CODE_SIGNATURE 的 dylib（进程会被直接 SIGKILL，表现为点开就闪退）
-  echo "==> ad-hoc signing ${name}"
+  # dyld 鎷掔粷鍔犺浇娌℃湁 LC_CODE_SIGNATURE 鐨?dylib锛堣繘绋嬩細琚洿鎺?SIGKILL锛岃〃鐜颁负鐐瑰紑灏遍棯閫€锛?  echo "==> ad-hoc signing ${name}"
   python3 "$ROOT/scripts/adhoc_sign.py" "$OUT/${name}" || echo "!! ad-hoc signing of ${name} failed"
   python3 "$ROOT/scripts/adhoc_sign.py" --verify "$OUT/${name}" || true
 }
 
 build_target LCPermissionFix.dylib   "$ROOT/src/LCPermissionFix.m" Foundation UIKit Security CoreFoundation
 build_target LCPermissionProbe.dylib "$ROOT/src/LCProbe.m"         Foundation CoreFoundation
+build_target NEMusicFix.dylib        "$ROOT/src/NEMusicFix.m"      Foundation UIKit Security CoreFoundation
 
 echo "==> result"
-for f in LCPermissionFix.dylib LCPermissionProbe.dylib; do
+for f in LCPermissionFix.dylib LCPermissionProbe.dylib NEMusicFix.dylib; do
   file "$OUT/$f" || true
   if [ -n "$LIPO" ]; then "$LIPO" -info "$OUT/$f" || true; fi
 done
 du -h "$OUT"/*.dylib || true
-( cd "$OUT" && rm -f LCPermissionFix.zip && zip -9 LCPermissionFix.zip LCPermissionFix.dylib LCPermissionProbe.dylib )
+( cd "$OUT" && rm -f LCPermissionFix.zip && zip -9 LCPermissionFix.zip LCPermissionFix.dylib LCPermissionProbe.dylib NEMusicFix.dylib )
 ls -l "$OUT"
