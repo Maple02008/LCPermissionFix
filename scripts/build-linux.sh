@@ -93,6 +93,7 @@ build_target LCPermissionFix.dylib   "$ROOT/src/LCPermissionFix.m" Foundation UI
 build_target LCPermissionProbe.dylib "$ROOT/src/LCProbe.m"         Foundation CoreFoundation
 build_target NEMusicFix.dylib        "$ROOT/src/NEMusicFix.m"      Foundation UIKit Security CoreFoundation
 build_target NESiriFix.dylib         "$ROOT/src/NESiriFix.m"       Foundation CoreFoundation Security
+build_target SiriEntitlementFix.dylib "$ROOT/src/SiriEntitlementFix.m" Foundation CoreFoundation Security
 
 echo "==> result"
 for f in LCPermissionFix.dylib LCPermissionProbe.dylib NEMusicFix.dylib; do
