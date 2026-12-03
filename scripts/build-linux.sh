@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Cross-compiles LCPermissionFix.dylib on Linux (no macOS runner required).
+# Cross-compiles the injection dylibs on Linux (no macOS runner required).
 #   clang (Linux) + iPhoneOS SDK + ld64.lld  ->  arm64 / arm64e Mach-O dylib
+#
+# Targets:
+#   LCPermissionFix.dylib   主库（entitlement / usage-string / 容器 / keychain / framework guard）
+#   LCPermissionProbe.dylib 探针库（只写日志，不做任何 hook）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,37 +50,52 @@ fi
 [ -d "$SDK" ] || { echo "no iPhoneOS SDK"; exit 1; }
 echo "SDK   : $SDK"
 
-build_arch() {
-  local arch="$1" out="$2"
-  echo "==> $arch"
+COMMON_CFLAGS=(
+  -isysroot "$SDK" -fobjc-arc -O2 -fvisibility=hidden -I "$ROOT/src"
+  -Wall -Wno-unused-function -Wno-unused-variable -Wno-nullability-completeness
+  -Wno-cast-function-type -Wno-incompatible-function-pointer-types
+  -Wno-incompatible-pointer-types -Wno-strict-prototypes
+  -Wno-deprecated-declarations -Wno-objc-method-access
+  -Wno-unused-parameter -Wno-format-nonliteral
+)
+
+build_slice() {
+  local arch="$1" src="$2" out="$3" name="$4"
+  shift 4
   "$CLANG" -target "${arch}-apple-ios15.0" \
-    -isysroot "$SDK" \
-    -fobjc-arc -O2 -fvisibility=hidden \
-    -I "$ROOT/src" \
-    -Wall -Wno-unused-function -Wno-unused-variable -Wno-nullability-completeness \
-    -Wno-cast-function-type -Wno-incompatible-function-pointer-types \
-    -Wno-incompatible-pointer-types -Wno-strict-prototypes \
-    -Wno-deprecated-declarations -Wno-objc-method-access \
+    "${COMMON_CFLAGS[@]}" \
     -dynamiclib \
     -fuse-ld="$LD64" \
-    -Wl,-install_name,@executable_path/Frameworks/LCPermissionFix.dylib \
+    -Wl,-install_name,"@executable_path/Frameworks/${name}" \
     -Wl,-platform_version,ios,15.0,18.0 \
     -Wl,-undefined,dynamic_lookup \
-    -framework Foundation -framework UIKit -framework Security -framework CoreFoundation \
-    -o "$out" "$ROOT/src/LCPermissionFix.m"
+    "$@" \
+    -o "$out" "$src"
 }
 
-build_arch arm64  "$BUILD/LCPermissionFix.arm64"
-build_arch arm64e "$BUILD/LCPermissionFix.arm64e" || echo "!! arm64e slice failed, continuing with arm64 only"
+# build_target <name> <source> <frameworks...>
+build_target() {
+  local name="$1" src="$2"; shift 2
+  local fw=()
+  for f in "$@"; do fw+=(-framework "$f"); done
+  echo "==> ${name} (${src##*/})"
+  build_slice arm64  "$src" "$BUILD/${name}.arm64"  "$name" "${fw[@]}" || return 1
+  build_slice arm64e "$src" "$BUILD/${name}.arm64e" "$name" "${fw[@]}" || echo "!! ${name} arm64e slice failed, continuing with arm64 only"
+  if [ -f "$BUILD/${name}.arm64e" ] && [ -n "$LIPO" ]; then
+    "$LIPO" -create "$BUILD/${name}.arm64" "$BUILD/${name}.arm64e" -output "$OUT/${name}" || cp "$BUILD/${name}.arm64" "$OUT/${name}"
+  else
+    cp "$BUILD/${name}.arm64" "$OUT/${name}"
+  fi
+}
 
-if [ -f "$BUILD/LCPermissionFix.arm64e" ] && [ -n "$LIPO" ]; then
-  "$LIPO" -create "$BUILD/LCPermissionFix.arm64" "$BUILD/LCPermissionFix.arm64e" -output "$OUT/LCPermissionFix.dylib"
-else
-  cp "$BUILD/LCPermissionFix.arm64" "$OUT/LCPermissionFix.dylib"
-fi
+build_target LCPermissionFix.dylib   "$ROOT/src/LCPermissionFix.m" Foundation UIKit Security CoreFoundation
+build_target LCPermissionProbe.dylib "$ROOT/src/LCProbe.m"         Foundation CoreFoundation
 
 echo "==> result"
-file "$OUT/LCPermissionFix.dylib" || true
-if [ -n "$LIPO" ]; then "$LIPO" -info "$OUT/LCPermissionFix.dylib" || true; fi
-cd "$OUT" && rm -f LCPermissionFix.zip && zip -9 LCPermissionFix.zip LCPermissionFix.dylib
+for f in LCPermissionFix.dylib LCPermissionProbe.dylib; do
+  file "$OUT/$f" || true
+  if [ -n "$LIPO" ]; then "$LIPO" -info "$OUT/$f" || true; fi
+done
+du -h "$OUT"/*.dylib || true
+( cd "$OUT" && rm -f LCPermissionFix.zip && zip -9 LCPermissionFix.zip LCPermissionFix.dylib LCPermissionProbe.dylib )
 ls -l "$OUT"
